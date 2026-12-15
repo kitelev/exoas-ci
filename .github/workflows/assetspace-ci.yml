@@ -90,6 +90,16 @@ on:
         description: "Central registry clone URL (holds exo__AssetSpace descriptors + dependsOn DAG)"
         type: string
         default: "https://github.com/kitelev/exoas-registry"
+      extra_registry_url:
+        description: |
+          Optional SECOND registry (e.g. https://github.com/kitelev/exoas-registry-private) whose
+          descriptors are ADDED to registry_url's: only files whose name (= descriptor uid) is absent
+          from the primary registry are copied, so a uid present in both keeps the primary version and
+          existing callers are unaffected. Needed by AssetSpaces registered ONLY in the private registry
+          (exoizer authors, RFC d75c0d5a) whose dependencies are registered in the public one — neither
+          registry alone yields their dependsOn closure. Cloned with registry_token. Empty = off.
+        type: string
+        default: ""
       cli_version:
         description: "@kitelev/exocortex-cli version spec (must include `resolve-deps` (issue #3513) and `audit assetspace-depends --missing-deps-file` (req 8d432214, >= 16.238.0))"
         type: string
@@ -176,6 +186,24 @@ jobs:
             echo "merged_dir=$MERGED" >> "$GITHUB_OUTPUT"
             echo "::endgroup::"
             exit 0
+          fi
+          if [ -n "${{ inputs.extra_registry_url }}" ]; then
+            # Second registry: add only descriptors the primary lacks (name = uid), into a
+            # non-dot subdir (the resolver skips dot-dirs). A failed clone is loud, not fatal:
+            # the closure then degrades exactly as before this input existed.
+            if git clone --depth 1 -- "$(auth_url "${{ inputs.extra_registry_url }}")" "$RUNNER_TEMP/registry-extra" 2>/dev/null; then
+              mkdir -p "$RUNNER_TEMP/registry/_extra"
+              added=0
+              while IFS= read -r f; do
+                b="$(basename "$f")"
+                if [ -z "$(find "$RUNNER_TEMP/registry" -name "$b" -not -path '*/.git/*' -print -quit)" ]; then
+                  cp "$f" "$RUNNER_TEMP/registry/_extra/$b"; added=$((added + 1))
+                fi
+              done < <(find "$RUNNER_TEMP/registry-extra" -name '*.md' -not -path '*/.git/*')
+              echo "extra registry ${{ inputs.extra_registry_url }}: +$added descriptor(s) absent from the primary"
+            else
+              echo "⚠️  Could not clone extra registry ${{ inputs.extra_registry_url }} — resolving with the primary only."
+            fi
           fi
           echo "::endgroup::"
 
